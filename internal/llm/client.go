@@ -2,6 +2,7 @@ package llm
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -122,7 +123,7 @@ type ChatResponse struct {
 
 // Client defines the interface for interacting with an LLM server.
 type Client interface {
-	Chat(req *ChatRequest) (*ChatResponse, error)
+	Chat(ctx context.Context, req *ChatRequest) (*ChatResponse, error)
 	ListModels() ([]ModelInfo, error)
 }
 
@@ -143,13 +144,18 @@ func NewLlamaServerClient(baseURL string, timeout time.Duration, verboseAPICalls
 }
 
 // Chat sends a chat completion request to the llama-server.
-func (c *LlamaServerClient) Chat(req *ChatRequest) (*ChatResponse, error) {
+func (c *LlamaServerClient) Chat(ctx context.Context, req *ChatRequest) (*ChatResponse, error) {
 	data, err := json.Marshal(req)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal request: %w", err)
 	}
 
-	resp, err := c.HTTP.Post(c.BaseURL+"/v1/chat/completions", "application/json", bytes.NewBuffer(data))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/v1/chat/completions", bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	resp, err := c.HTTP.Do(httpReq)
 	if err != nil {
 		return nil, fmt.Errorf("failed to send request: %w", err)
 	}

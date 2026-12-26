@@ -213,7 +213,7 @@ func (a *Agent) Run(ctx context.Context, userInput string) (string, AgentStats, 
 		}
 
 		chatStartTime := time.Now()
-		resp, err := a.Client.Chat(req)
+		resp, err := a.Client.Chat(ctx, req)
 		lastResp = resp
 		lastChatDuration = time.Since(chatStartTime)
 

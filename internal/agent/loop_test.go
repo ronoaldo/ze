@@ -3,8 +3,13 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ronoaldo/ze/internal/llm"
 	"github.com/ronoaldo/ze/internal/tools"
@@ -16,7 +21,7 @@ type MockClient struct {
 	ListModelsFunc func() ([]llm.ModelInfo, error)
 }
 
-func (m *MockClient) Chat(req *llm.ChatRequest) (*llm.ChatResponse, error) {
+func (m *MockClient) Chat(_ context.Context, req *llm.ChatRequest) (*llm.ChatResponse, error) {
 	return m.ChatFunc(req)
 }
 
@@ -387,5 +392,32 @@ func TestAgent_Run_ToolCallID_Is_Correctly_Set(t *testing.T) {
 
 	if !foundCorrectID {
 		t.Error("Did not find a tool message with the correct ToolCallID in history")
+	}
+}
+
+func TestAgent_Run_CancelsPendingChat(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Interrupt only after the chat request is in flight.
+		if _, err := io.Copy(io.Discard, r.Body); err != nil {
+			t.Errorf("reading request: %v", err)
+			return
+		}
+		cancel()
+		select {
+		case <-r.Context().Done():
+		case <-time.After(2 * time.Second):
+			t.Error("chat request stayed open after cancellation")
+		}
+	}))
+	defer server.Close()
+
+	client := llm.NewLlamaServerClient(server.URL, 5*time.Second, false)
+	a := NewAgent(client, "test-model", nil)
+	_, _, err := a.Run(ctx, "hello")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run returned %v, want context.Canceled", err)
 	}
 }
