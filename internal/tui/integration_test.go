@@ -70,3 +70,52 @@ func TestTUI_Integration(t *testing.T) {
 		}
 	})
 }
+
+type recordingTerminal struct {
+	raw     bool
+	enables int
+}
+
+func (*recordingTerminal) getTerminalSize() (int, int) { return 80, 24 }
+
+func (term *recordingTerminal) enableRawMode() (any, error) {
+	term.raw = true
+	term.enables++
+	return term, nil
+}
+
+func (term *recordingTerminal) disableRawMode(any) error {
+	term.raw = false
+	return nil
+}
+
+func TestTUI_Run_RestoresSignalsWhileHandlingInput(t *testing.T) {
+	term := &recordingTerminal{}
+	ui := NewTestTUI(strings.NewReader("a\nb\n"), io.Discard)
+	ui.term = term
+	if err := ui.EnableRawMode(); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var inputs []string
+	err := ui.Run(ctx, func(_ context.Context, msg string) (string, agent.AgentStats, error) {
+		if term.raw {
+			t.Error("Ctrl+C is still a raw byte while the handler is running")
+		}
+		inputs = append(inputs, msg)
+		if msg == "a" {
+			return "", agent.AgentStats{}, ErrSkipLine
+		}
+		cancel()
+		return "", agent.AgentStats{}, nil
+	}, nil)
+
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run returned %v, want context.Canceled", err)
+	}
+	if strings.Join(inputs, ",") != "a,b" || term.enables != 2 || term.raw {
+		t.Fatalf("inputs = %q, raw prompts = %d, left raw = %v", inputs, term.enables, term.raw)
+	}
+}

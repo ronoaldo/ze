@@ -60,12 +60,19 @@ func (t *TUI) Run(ctx context.Context, handler func(ctx context.Context, msg str
 		}
 	}()
 
+	rawInput := t.originalState != nil
 	for {
 		// Check context cancellation
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		default:
+		}
+
+		if rawInput && t.originalState == nil {
+			if err := t.EnableRawMode(); err != nil {
+				return fmt.Errorf("enabling raw mode: %w", err)
+			}
 		}
 
 		// Print prompt
@@ -80,6 +87,12 @@ func (t *TUI) Run(ctx context.Context, handler func(ctx context.Context, msg str
 			return err
 		}
 
+		// Raw mode turns Ctrl+C into a byte. While the handler is busy
+		// nobody reads stdin, so let the terminal deliver SIGINT instead.
+		if err := t.DisableRawMode(); err != nil {
+			return fmt.Errorf("restoring terminal: %w", err)
+		}
+
 		// Echo input if headless
 		if t.isHeadless {
 			fmt.Fprintf(t.w, "prompt > %s\n", input)
@@ -87,6 +100,9 @@ func (t *TUI) Run(ctx context.Context, handler func(ctx context.Context, msg str
 
 		// Call handler (LLM)
 		response, stats, err := handler(ctx, input)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil {
 			if errors.Is(err, ErrSkipLine) {
 				continue

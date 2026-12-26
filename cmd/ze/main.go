@@ -198,18 +198,8 @@ func run() error {
 		agent.WithReporter(t),
 	)
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-
-	// Register signal handler
-	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
-	go func() {
-		<-sigChan
-		t.DisableRawMode()
-		fmt.Println("\nExiting...")
-		cancel()
-	}()
 
 	if cfg.SessionID != "" {
 		history, err := sm.LoadSession(cfg.SessionID)
@@ -251,7 +241,9 @@ func run() error {
 	err = t.Run(ctx, func(ctx context.Context, msg string) (string, agent.AgentStats, error) {
 		return inputHandler.Process(ctx, zeAgent, msg)
 	}, inputHandler.IsMultiline)
-
+	if errors.Is(err, context.Canceled) {
+		fmt.Println("\nExiting...")
+	}
 	return err
 }
 
